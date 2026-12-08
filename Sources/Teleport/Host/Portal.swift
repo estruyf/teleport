@@ -159,6 +159,13 @@ final class Portal: NSObject {
         Log.info("portal \(windowID) closed")
     }
 
+    /// The part of the window that is captured: the window cropped to its display. The viewer's
+    /// video, and so the positions of its clicks and drops, cover exactly this.
+    var capturedRect: CGRect {
+        let visible = frame.intersection(display.frame)
+        return visible.isNull ? frame : visible
+    }
+
     /// The biggest this window can get on its display: the display minus the menu bar and Dock.
     var maxSize: CGSize {
         let screen = NSScreen.screens.first {
@@ -222,8 +229,7 @@ final class Portal: NSObject {
     private func makeConfiguration() -> SCStreamConfiguration {
         // sourceRect is in the display's own coordinate space (points, top-left origin).
         let displayFrame = display.frame
-        let visible = frame.intersection(displayFrame)
-        let rect = (visible.isNull ? frame : visible).offsetBy(dx: -displayFrame.minX, dy: -displayFrame.minY)
+        let rect = capturedRect.offsetBy(dx: -displayFrame.minX, dy: -displayFrame.minY)
 
         let config = SCStreamConfiguration()
         config.sourceRect = rect

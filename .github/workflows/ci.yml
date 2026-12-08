@@ -15,5 +15,7 @@ jobs:
           restore-keys: spm-${{ runner.os }}-
       - name: Build
         run: swift build
+      - name: No Objective-C async bridges
+        run: scripts/check-objc-async.sh
       - name: Test
         run: swift test

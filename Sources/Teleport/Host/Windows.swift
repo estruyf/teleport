@@ -124,6 +124,18 @@ enum AXWindow {
         }
     }
 
+    /// The window that has keyboard focus in the app, which can be another of its windows than the
+    /// one Teleport focused last: ⌘N or a notification click brings a different one forward.
+    static func focusedWindowID(pid: pid_t) -> CGWindowID? {
+        let app = AXUIElementCreateApplication(pid)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        var id: CGWindowID = 0
+        return _AXUIElementGetWindow(value as! AXUIElement, &id) == .success ? id : nil
+    }
+
     static func focus(pid: pid_t, windowID: CGWindowID) {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)

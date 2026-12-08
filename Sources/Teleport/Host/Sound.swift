@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreAudio
 import LiveKit
+import os
 import ScreenCaptureKit
 import TeleportCore
 
@@ -55,9 +56,17 @@ final class AppAudioCapture {
     }
 
     func stop() {
+        // At once, not after the stream stops: LiveKit's engine may be torn down right after this.
+        output.isFeeding = false
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         observers = []
         enqueue { await $0.halt() }
+    }
+
+    /// Stops and waits until the stream has stopped, so nothing reaches LiveKit's mixer any more.
+    func stopAndWait() async {
+        stop()
+        await queue?.value
     }
 
     private func enqueue(_ work: @escaping @MainActor (AppAudioCapture) async -> Void) {
@@ -100,6 +109,7 @@ final class AppAudioCapture {
                         self.enqueue { await $0.apply() }
                     }
                 }
+                output.isFeeding = true
                 try await stream.start()
                 self.stream = stream
                 Log.info("sound: capturing the shared apps' audio")
@@ -139,9 +149,17 @@ final class AppAudioCapture {
 final class AppAudioOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "teleport.app-audio", qos: .userInteractive)
     var onStop: (() -> Void)?
+    private let feeding = OSAllocatedUnfairLock(initialState: false)
+
+    /// Off as soon as capture is asked to stop. A buffer pushed into LiveKit's mixer while WebRTC stops
+    /// its audio engine crashed the host on quit (EXC_BAD_ACCESS in AVAudioEngine.stop, 0.3.0).
+    var isFeeding: Bool {
+        get { feeding.withLock { $0 } }
+        set { feeding.withLock { $0 = newValue } }
+    }
 
     func stream(_: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .audio, sampleBuffer.isValid, sampleBuffer.formatDescription != nil, sampleBuffer.numSamples > 0,
+        guard type == .audio, isFeeding, sampleBuffer.isValid, sampleBuffer.formatDescription != nil, sampleBuffer.numSamples > 0,
               let pcm = sampleBuffer.toAVAudioPCMBuffer()
         else { return }
         AudioManager.shared.mixer.capture(appAudio: pcm)

@@ -9,13 +9,14 @@ import TeleportCore
 @MainActor
 final class InputInjector {
     private let source = CGEventSource(stateID: .hidSystemState)
-    private var focusedWindow: CGWindowID?
     private var scrollRemainder = CGPoint.zero
 
     func handle(_ event: InputEvent, portal: Portal) {
+        // The video shows only the part of the window on its display, so map over that part.
+        let shown = portal.capturedRect
         let point = CGPoint(
-            x: portal.frame.minX + event.x * portal.frame.width,
-            y: portal.frame.minY + event.y * portal.frame.height
+            x: shown.minX + min(max(event.x, 0), 1) * shown.width,
+            y: shown.minY + min(max(event.y, 0), 1) * shown.height
         )
         let flags = CGEventFlags(rawValue: event.flags)
 
@@ -50,11 +51,14 @@ final class InputInjector {
         }
     }
 
+    /// Asks the app which of its windows has focus rather than remembering the last one Teleport
+    /// focused: after ⌘N or a notification click another window of the same app is in front, and
+    /// keys typed into this portal would go there.
     private func ensureFocus(_ portal: Portal) {
-        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        guard focusedWindow != portal.windowID || frontmost != portal.pid else { return }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == portal.pid,
+           AXWindow.focusedWindowID(pid: portal.pid) == portal.windowID
+        { return }
         portal.focus()
-        focusedWindow = portal.windowID
     }
 
     private func mouseType(for event: InputEvent) -> (CGEventType, CGMouseButton) {

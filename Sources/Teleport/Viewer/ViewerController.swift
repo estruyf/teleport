@@ -44,7 +44,13 @@ final class ViewerController: NSObject, ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     /// Windows that were open when the connection dropped; reopened after a reconnect.
     private var reopenAfterReconnect: [WindowInfo] = []
-    var clipboardSyncEnabled = true
+    var clipboardSyncEnabled = true {
+        // Both ways at once: the host's copies arrive either way, so ours must start going too.
+        didSet { if connected { clipboardSyncEnabled ? clipboard.start() : clipboard.stop() } }
+    }
+    /// Bumped by every connect, disconnect and reconnect; a join from an older attempt that
+    /// finishes late is dropped instead of taking over the connection's state.
+    private var attempt = 0
     /// Show the host's notifications from shared apps here.
     var notificationsEnabled = true
     /// Save files the shared apps download on the host to Downloads here.
@@ -168,21 +174,35 @@ final class ViewerController: NSObject, ObservableObject {
         // Cleared too, or `reconnecting` stays true once this connection is up.
         reconnectTask = nil
         userDisconnecting = false
+        attempt += 1
+        let mine = attempt
         state = .connecting(host.name)
         notice = nil
         do {
-            try await join(host)
+            try await join(host, attempt: mine)
             Sounds.connected()
             await refresh()
         } catch {
+            // Cancelled, or another connect took over: that one owns the state now.
+            guard mine == attempt else { return }
             state = .failed(Self.friendly(error, host: host))
         }
     }
 
-    private func join(_ host: PairedHost) async throws {
+    private struct Superseded: Error {}
+
+    private func join(_ host: PairedHost, attempt mine: Int) async throws {
         let result = try await HostClient.token(for: host, identity: identity)
+        // The token can take a while (up to 90 s); the user may have cancelled or picked another host.
+        guard mine == attempt else { throw Superseded() }
         hostIdentity = Participant.Identity(from: result.hostIdentity)
         try await room.connect(url: host.signalURL, token: result.token, connectOptions: ConnectOptions(autoSubscribe: true))
+        guard mine == attempt else {
+            // Joined after all, but nobody wants this connection any more. (`current` can still name
+            // the host of a reconnect that was abandoned, so the state decides.)
+            if !connected { await room.disconnect() }
+            throw Superseded()
+        }
         try await registerStreamHandlers()
         current = host
         state = .connected(host.name)
@@ -192,6 +212,7 @@ final class ViewerController: NSObject, ObservableObject {
     }
 
     func disconnect() async {
+        attempt += 1
         userDisconnecting = true
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -224,13 +245,15 @@ final class ViewerController: NSObject, ObservableObject {
         notice = "Connection to \(host.name) lost. Reconnecting…"
         Log.warn("disconnected from \(host.name): \(String(describing: error)); reconnecting")
         reconnectTask?.cancel()
+        attempt += 1
+        let mine = attempt
         reconnectTask = Task { [weak self] in
             let delays: [UInt64] = [2, 4, 8, 15, 30, 30, 30]
             for delay in delays {
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
-                guard let self, !Task.isCancelled, !self.userDisconnecting else { return }
+                guard let self, !Task.isCancelled, !self.userDisconnecting, mine == self.attempt else { return }
                 do {
-                    try await self.join(host)
+                    try await self.join(host, attempt: mine)
                     self.reconnectTask = nil
                     self.notice = nil
                     await self.refresh()
@@ -241,6 +264,8 @@ final class ViewerController: NSObject, ObservableObject {
                     }
                     return
                 } catch {
+                    // A connect or disconnect took over while this one was joining.
+                    if error is Superseded || mine != self.attempt { return }
                     Log.warn("reconnect to \(host.name) failed: \(error)")
                     // Revoked on the host: retrying won't help.
                     if case PairingError.notTrusted = error {
@@ -249,7 +274,8 @@ final class ViewerController: NSObject, ObservableObject {
                     }
                 }
             }
-            self?.giveUpReconnecting("Could not reconnect to \(host.name). Is Teleport still running there?")
+            guard let self, mine == self.attempt else { return }
+            self.giveUpReconnecting("Could not reconnect to \(host.name). Is Teleport still running there?")
         }
     }
 
@@ -541,8 +567,8 @@ final class ViewerController: NSObject, ObservableObject {
             guard wanted != live else { return }
             do {
                 if wanted {
-                    self.microphonePublication = try await self.room.localParticipant.setMicrophoneTrack(
-                        enabled: true, publishOptions: AudioPublishOptions(name: TrackName.microphone)
+                    self.microphonePublication = try await AudioPublishing.setMicrophone(
+                        true, on: self.room.localParticipant, publishOptions: AudioPublishOptions(name: TrackName.microphone)
                     )
                     Log.info("sound: microphone on; an app on the host is listening")
                 } else if let publication = self.microphonePublication {

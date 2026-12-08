@@ -218,7 +218,14 @@ final class HostController: NSObject, ObservableObject {
         downloadsWatcher.stop()
         badgeWatcher.stop()
         stopSound()
-        for id in Array(portals.keys) { await close(id) }
+        // Sound settles before the room goes: no app audio in flight, and no publish or mute of the
+        // audio track still running while room.disconnect() stops LiveKit's audio engine.
+        await appAudio.stopAndWait()
+        await soundQueue?.value
+        let leaving = Array(portals.values)
+        portals.removeAll()
+        openPortals = []
+        for portal in leaving { await portal.close(room: room) }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
         for observer in lockObservers { DistributedNotificationCenter.default().removeObserver(observer) }
@@ -400,8 +407,8 @@ final class HostController: NSObject, ObservableObject {
             let room = room
             enqueueSound {
                 do {
-                    try await room.localParticipant.setMicrophoneTrack(enabled: sendAudio, captureOptions: Self.appAudioCapture,
-                                                                       publishOptions: Self.appAudioPublish)
+                    try await AudioPublishing.setMicrophone(sendAudio, on: room.localParticipant, captureOptions: Self.appAudioCapture,
+                                                            publishOptions: Self.appAudioPublish)
                     Log.info(sendAudio ? "sound: sending the shared apps' audio" : "sound: stopped sending audio")
                 } catch {
                     Log.warn("sound: could not \(sendAudio ? "send" : "stop") the shared apps' audio: \(error)")
@@ -676,6 +683,13 @@ final class HostController: NSObject, ObservableObject {
 
     static func viewerIdentity(_ publicKey: String) -> String { "viewer-\(publicKey.prefix(8))" }
 
+    /// A room participant that is a paired viewer now. Tokens outlive a revoke, so this is checked
+    /// on joining, on input, and on every RPC.
+    func isTrusted(_ identity: String?) -> Bool {
+        guard let identity else { return false }
+        return trusted.contains { Self.viewerIdentity($0.publicKey) == identity }
+    }
+
     private func handleControl(method: String, path: String, body: Data) async -> (Int, Data) {
         func json(_ value: some Encodable, _ status: Int = 200) -> (Int, Data) {
             (status, (try? JSONEncoder().encode(value)) ?? Data())
@@ -745,42 +759,50 @@ final class HostController: NSObject, ObservableObject {
     // MARK: - RPC
 
     private func registerRPCs() async throws {
-        try await room.registerRpcMethod(RPCMethod.list) { [weak self] _ in
+        try await room.registerRpcMethod(RPCMethod.list) { [weak self] data in
             await RPCReply.wrap {
                 guard let self else { throw HostError("host is shutting down") }
+                guard await self.isTrusted(data.callerIdentity.stringValue) else { throw HostError("not a paired viewer") }
                 return try await WindowCatalog.list(allowedApps: self.config.allowedApps).jsonString()
             }
         }
         try await room.registerRpcMethod(RPCMethod.open) { [weak self] data in
             await RPCReply.wrap {
                 guard let self else { throw HostError("host is shutting down") }
+                guard await self.isTrusted(data.callerIdentity.stringValue) else { throw HostError("not a paired viewer") }
                 let request = try OpenRequest.fromJSON(data.payload)
                 return try await self.open(request).jsonString()
             }
         }
         try await room.registerRpcMethod(RPCMethod.close) { [weak self] data in
             await RPCReply.wrap {
+                guard let self else { throw HostError("host is shutting down") }
+                guard await self.isTrusted(data.callerIdentity.stringValue) else { throw HostError("not a paired viewer") }
                 let request = try CloseRequest.fromJSON(data.payload)
-                await self?.close(request.windowID)
+                await self.close(request.windowID)
                 return "{}"
             }
         }
         try await room.registerRpcMethod(RPCMethod.resize) { [weak self] data in
             await RPCReply.wrap {
+                guard let self else { throw HostError("host is shutting down") }
+                guard await self.isTrusted(data.callerIdentity.stringValue) else { throw HostError("not a paired viewer") }
                 let request = try ResizeRequest.fromJSON(data.payload)
-                await self?.resize(request)
+                await self.resize(request)
                 return "{}"
             }
         }
-        try await room.registerRpcMethod(RPCMethod.apps) { [weak self] _ in
+        try await room.registerRpcMethod(RPCMethod.apps) { [weak self] data in
             await RPCReply.wrap {
                 guard let self else { throw HostError("host is shutting down") }
+                guard await self.isTrusted(data.callerIdentity.stringValue) else { throw HostError("not a paired viewer") }
                 return try await AppCatalog.list(allowedApps: self.config.allowedApps).jsonString()
             }
         }
         try await room.registerRpcMethod(RPCMethod.launch) { [weak self] data in
             await RPCReply.wrap {
                 guard let self else { throw HostError("host is shutting down") }
+                guard await self.isTrusted(data.callerIdentity.stringValue) else { throw HostError("not a paired viewer") }
                 let request = try LaunchRequest.fromJSON(data.payload)
                 return try await AppCatalog.launch(request, allowedApps: self.config.allowedApps, injector: self.injector).jsonString()
             }
@@ -788,6 +810,7 @@ final class HostController: NSObject, ObservableObject {
         try await room.registerRpcMethod(RPCMethod.quit) { [weak self] data in
             await RPCReply.wrap {
                 guard let self else { throw HostError("host is shutting down") }
+                guard await self.isTrusted(data.callerIdentity.stringValue) else { throw HostError("not a paired viewer") }
                 let request = try QuitRequest.fromJSON(data.payload)
                 return try await AppCatalog.quit(request, allowedApps: self.config.allowedApps).jsonString()
             }
@@ -795,6 +818,7 @@ final class HostController: NSObject, ObservableObject {
         try await room.registerRpcMethod(RPCMethod.showNotification) { [weak self] data in
             await RPCReply.wrap {
                 guard let self else { throw HostError("host is shutting down") }
+                guard await self.isTrusted(data.callerIdentity.stringValue) else { throw HostError("not a paired viewer") }
                 let request = try ShowNotificationRequest.fromJSON(data.payload)
                 return try await self.showNotification(request).jsonString()
             }
@@ -815,10 +839,17 @@ final class HostController: NSObject, ObservableObject {
         } else if let opening = openingPortals[request.windowID] {
             portal = try await opening.value
         } else {
+            let started = generation
             let task = Task { try await self.openPortal(request.windowID) }
             openingPortals[request.windowID] = task
             defer { openingPortals[request.windowID] = nil }
             portal = try await task.value
+            // Opening takes up to a few seconds. If the viewer left or hosting stopped meanwhile, the
+            // cleanup already ran without this portal: close it rather than stream to nobody.
+            guard started == generation, state == .hosting, !room.remoteParticipants.isEmpty else {
+                await portal.close(room: room)
+                throw HostError("the viewer left while the window was opening")
+            }
             portal.onGone = { [weak self] portal in
                 Task { await self?.close(portal.windowID) }
             }
@@ -889,7 +920,8 @@ final class HostController: NSObject, ObservableObject {
                   let portal = portals[windowID],
                   let x = Double(info.attributes[FileDropKeys.x] ?? ""), let y = Double(info.attributes[FileDropKeys.y] ?? "")
             else { return }
-            let point = CGPoint(x: portal.frame.minX + x * portal.frame.width, y: portal.frame.minY + y * portal.frame.height)
+            let shown = portal.capturedRect
+            let point = CGPoint(x: shown.minX + x * shown.width, y: shown.minY + y * shown.height)
             portal.focus()
             try await Task.sleep(nanoseconds: 150_000_000)
             FileDrop.perform(file: target, at: point)
@@ -906,7 +938,12 @@ final class HostController: NSObject, ObservableObject {
         updateNotificationWatch()
         updateFileAndBadgeWatch()
         updateSound()
-        for id in Array(portals.keys) { await close(id) }
+        // Off the list at once, then closed: a viewer that rejoins meanwhile must not be handed a
+        // portal that is about to close, so it opens a fresh one.
+        let leaving = Array(portals.values)
+        portals.removeAll()
+        openPortals = []
+        for portal in leaving { await portal.close(room: room) }
     }
 
     private func viewerJoined() {
@@ -925,10 +962,11 @@ extension HostController.State {
 }
 
 extension HostController: RoomDelegate {
-    nonisolated func room(_: Room, participant _: RemoteParticipant?, didReceiveData data: Data, forTopic topic: String, encryptionType _: EncryptionType) {
+    nonisolated func room(_: Room, participant: RemoteParticipant?, didReceiveData data: Data, forTopic topic: String, encryptionType _: EncryptionType) {
+        let identity = participant?.identity?.stringValue
         switch topic {
-        case Topic.input: Task { @MainActor in self.handleInput(data) }
-        case Topic.clipboard: Task { @MainActor in self.applyClipboard(data) }
+        case Topic.input: Task { @MainActor in if self.isTrusted(identity) { self.handleInput(data) } }
+        case Topic.clipboard: Task { @MainActor in if self.isTrusted(identity) { self.applyClipboard(data) } }
         default: break
         }
     }
@@ -946,8 +984,17 @@ extension HostController: RoomDelegate {
     }
 
     nonisolated func room(_: Room, participantDidConnect participant: RemoteParticipant) {
-        Log.info("viewer joined: \(participant.identity?.stringValue ?? "?")")
-        Task { @MainActor in self.viewerJoined() }
+        let identity = participant.identity?.stringValue ?? "?"
+        Task { @MainActor in
+            // A revoked viewer's token is valid for up to an hour; the trust list decides, not the token.
+            guard self.isTrusted(identity) else {
+                Log.warn("removing \(identity): not a paired viewer (revoked?)")
+                if let server = self.server { await server.removeParticipant(identity) }
+                return
+            }
+            Log.info("viewer joined: \(identity)")
+            self.viewerJoined()
+        }
     }
 
     nonisolated func room(_: Room, participantDidDisconnect participant: RemoteParticipant) {
