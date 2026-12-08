@@ -4,6 +4,24 @@ All notable changes to Teleport. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-08
+
+Crash fixes for sound and notifications, and closed windows stay closed.
+
+### Fixed
+
+- **Crash when sound started or stopped.** The host could quit when a viewer connected or left and the shared apps' sound turned on or off. The viewer's microphone used the same code and is fixed too.
+- **Crash when a notification arrived.** The viewer could quit while showing a notification from a shared app. Launching an app on the host is hardened the same way.
+- **Maximizing a portal.** A maximized portal grew to fill your screen, then shrank back, because the host window can't get bigger than the host's display. Portals now stop at the size the host can show. This needs both Macs on this version.
+- **Closed windows came back.** Closing the last window of an app with unread items, such as one that just sent a notification, opened it again a moment later. Its Dock icon took the focus macOS handed it and asked for the app.
+- **Unread counts opened windows by themselves.** An app with unread items got its Dock tile, and that tile pulled Teleport forward and opened one of the app's windows. It now just sits in the Dock with its count until you click it.
+- **Copying the same thing twice.** Copying some text, then a picture, then that text again didn't send the text the second time.
+- **Removing an app from the shared list** now closes its open windows on the viewer, instead of leaving them working.
+- **The menu bar kept saying "reconnecting"** after you connected to another Mac while a reconnect was going on.
+- **A Dock tile could stay behind** after quickly closing and reopening an app's last window.
+- **A malformed request could crash the host.** The host now ignores it.
+- **App names in narrow cards.** With a running app's buttons beside it, a name like Microsoft Edge broke into one letter per line. The buttons now move under the name when there isn't room.
+
 ## [0.3.0] - 2026-11-27
 
 Screenshots, downloads and unread counts come along, and the menu bar tells you how the host is doing.
@@ -64,7 +82,8 @@ The first release: use the apps on another Mac as if they were right here.
 - The signalling connection isn't encrypted on a plain LAN yet; over Tailscale the whole path is. See [security](https://github.com/estruyf/teleport/blob/main/docs/security.md).
 - No audio from remote apps yet.
 
-[Unreleased]: https://github.com/estruyf/teleport/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/estruyf/teleport/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/estruyf/teleport/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/estruyf/teleport/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/estruyf/teleport/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/estruyf/teleport/releases/tag/v0.1.0
