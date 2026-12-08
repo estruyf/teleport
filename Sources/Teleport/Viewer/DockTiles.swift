@@ -22,7 +22,9 @@ final class DockTileManager {
         }
     }
 
-    func ensureTile(bundleID: String, appName: String, icon: NSImage) {
+    /// - Parameter forPortal: False for a tile that only shows an unread count: it then starts without
+    ///   asking the viewer to bring the app forward, which would open a portal nobody asked for.
+    func ensureTile(bundleID: String, appName: String, icon: NSImage, forPortal: Bool = true) {
         if let existing = tiles[bundleID], existing.isRunning { return }
         guard let stub = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("TeleportDockTile"),
               FileManager.default.isExecutableFile(atPath: stub.path)
@@ -47,9 +49,13 @@ final class DockTileManager {
 
             let process = Process()
             process.executableURL = binary
-            process.arguments = ["--bundle-id", bundleID, "--icon", iconURL.path] + (badges[bundleID].map { ["--badge", $0] } ?? [])
-            process.terminationHandler = { [weak self] _ in
-                Task { @MainActor in self?.tiles.removeValue(forKey: bundleID) }
+            process.arguments = ["--bundle-id", bundleID, "--icon", iconURL.path]
+                + (badges[bundleID].map { ["--badge", $0] } ?? []) + (forPortal ? [] : ["--quiet"])
+            process.terminationHandler = { [weak self] ended in
+                // A tile closed and reopened quickly: only forget it if this is still the one on record.
+                Task { @MainActor in
+                    if self?.tiles[bundleID] === ended { self?.tiles.removeValue(forKey: bundleID) }
+                }
             }
             try process.run()
             tiles[bundleID] = process

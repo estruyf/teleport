@@ -5,50 +5,23 @@ import ScreenCaptureKit
 import os
 import TeleportCore
 
-/// ScreenCaptureKit can call a completion handler twice. Swift's generated async wrappers
-/// (`try await stream.startCapture()` and friends) can't survive that: the second call resumes a
-/// continuation whose task already moved on, and the host dies with EXC_BAD_ACCESS in
-/// CheckedContinuation.resume on an SCK queue. Seen after pairing (shareable content) and when
-/// opening a portal (SCStream.startCapture). So every SCK call goes through the completion-handler
-/// API here, which keeps the first answer and drops the rest.
-func screenCaptureKit<T>(
-    _ what: String,
-    isolation _: isolated (any Actor)? = #isolation,
-    _ call: (@escaping @Sendable (Result<T, Error>) -> Void) -> Void
-) async throws -> T {
-    try await withCheckedThrowingContinuation { continuation in
-        let answered = OSAllocatedUnfairLock(initialState: false)
-        call { result in
-            let first = answered.withLock { done in
-                defer { done = true }
-                return !done
-            }
-            guard first else {
-                Log.warn("ScreenCaptureKit answered \(what) twice; ignoring the second")
-                return
-            }
-            continuation.resume(with: result)
-        }
-    }
-}
-
 extension SCStream {
     func start() async throws {
-        try await screenCaptureKit("startCapture") { done in startCapture { done($0.map(Result.failure) ?? .success(())) } }
+        try await firstAnswer("ScreenCaptureKit", "startCapture") { done in startCapture { done($0.map(Result.failure) ?? .success(())) } }
     }
 
     func stop() async throws {
-        try await screenCaptureKit("stopCapture") { done in stopCapture { done($0.map(Result.failure) ?? .success(())) } }
+        try await firstAnswer("ScreenCaptureKit", "stopCapture") { done in stopCapture { done($0.map(Result.failure) ?? .success(())) } }
     }
 
     func update(filter: SCContentFilter) async throws {
-        try await screenCaptureKit("updateContentFilter") { done in
+        try await firstAnswer("ScreenCaptureKit", "updateContentFilter") { done in
             updateContentFilter(filter) { done($0.map(Result.failure) ?? .success(())) }
         }
     }
 
     func update(configuration: SCStreamConfiguration) async throws {
-        try await screenCaptureKit("updateConfiguration") { done in
+        try await firstAnswer("ScreenCaptureKit", "updateConfiguration") { done in
             updateConfiguration(configuration) { done($0.map(Result.failure) ?? .success(())) }
         }
     }
@@ -70,7 +43,7 @@ actor ShareableContent {
     }
 
     private static func request() async throws -> SCShareableContent {
-        try await screenCaptureKit("a shareable-content request") { done in
+        try await firstAnswer("ScreenCaptureKit", "a shareable-content request") { done in
             SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
                 done(content.map(Result.success) ?? .failure(error ?? HostError("ScreenCaptureKit returned no shareable content")))
             }

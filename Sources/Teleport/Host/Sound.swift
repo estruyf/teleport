@@ -74,7 +74,7 @@ final class AppAudioCapture {
         guard !observers.isEmpty else { return }
         do {
             // All apps, not only those with a window on screen: a minimised Teams still rings.
-            let content = try await screenCaptureKit("shareable content for audio") { done in
+            let content = try await firstAnswer("ScreenCaptureKit", "shareable content for audio") { done in
                 SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, error in
                     done(content.map(Result.success) ?? .failure(error ?? HostError("ScreenCaptureKit returned no shareable content")))
                 }

@@ -159,6 +159,14 @@ final class Portal: NSObject {
         Log.info("portal \(windowID) closed")
     }
 
+    /// The biggest this window can get on its display: the display minus the menu bar and Dock.
+    var maxSize: CGSize {
+        let screen = NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
+        }
+        return screen?.visibleFrame.size ?? display.frame.size
+    }
+
     /// Resizes the real window; the geometry timer picks up the new frame.
     func resize(to size: CGSize) {
         AXWindow.setSize(pid: pid, windowID: windowID, size: size)

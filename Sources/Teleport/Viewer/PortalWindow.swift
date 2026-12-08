@@ -29,7 +29,9 @@ final class PortalWindowController: NSWindowController, NSWindowDelegate, TrackD
 
     var trackSid: Track.Sid? { portalView.videoView.track?.sid }
 
-    init(info: WindowInfo, scale: Double?, hostName: String, viewer: ViewerController) {
+    /// - Parameter maxSize: The biggest the window can get on the host. The portal stops there, so
+    ///   maximizing it doesn't grow it past what the host can show and then shrink it back to the video.
+    init(info: WindowInfo, scale: Double?, maxSize: CGSize?, hostName: String, viewer: ViewerController) {
         self.info = info
         self.viewer = viewer
         self.scale = scale.map { CGFloat($0) }
@@ -45,6 +47,7 @@ final class PortalWindowController: NSWindowController, NSWindowDelegate, TrackD
         window.title = info.title.isEmpty ? info.app : "\(info.title) · \(info.app)"
         window.subtitle = "Remote · \(hostName)"
         window.contentView = portalView
+        if let maxSize { window.contentMaxSize = maxSize }
         window.center()
         window.tabbingMode = .disallowed
         super.init(window: window)

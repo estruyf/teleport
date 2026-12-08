@@ -46,6 +46,7 @@ final class HostController: NSObject, ObservableObject {
             updateNotificationWatch()
             updateFileAndBadgeWatch()
             updateSound()
+            closeUnsharedPortals()
         }
     }
 
@@ -399,8 +400,8 @@ final class HostController: NSObject, ObservableObject {
             let room = room
             enqueueSound {
                 do {
-                    try await room.localParticipant.setMicrophone(enabled: sendAudio, captureOptions: Self.appAudioCapture,
-                                                                  publishOptions: Self.appAudioPublish)
+                    try await room.localParticipant.setMicrophoneTrack(enabled: sendAudio, captureOptions: Self.appAudioCapture,
+                                                                       publishOptions: Self.appAudioPublish)
                     Log.info(sendAudio ? "sound: sending the shared apps' audio" : "sound: stopped sending audio")
                 } catch {
                     Log.warn("sound: could not \(sendAudio ? "send" : "stop") the shared apps' audio: \(error)")
@@ -824,7 +825,9 @@ final class HostController: NSObject, ObservableObject {
             portals[portal.windowID] = portal
             openPortals = portals.values.map(\.info)
         }
-        return OpenResponse(trackName: TrackName.forWindow(portal.windowID), window: portal.info, scale: portal.scale)
+        let maxSize = portal.maxSize
+        return OpenResponse(trackName: TrackName.forWindow(portal.windowID), window: portal.info, scale: portal.scale,
+                            maxWidth: maxSize.width, maxHeight: maxSize.height)
     }
 
     private func openPortal(_ windowID: CGWindowID) async throws -> Portal {
@@ -843,6 +846,14 @@ final class HostController: NSObject, ObservableObject {
             (window, display) = try await WindowCatalog.find(windowID)
         }
         return try await Portal.open(window: window, display: display, room: room, tuning: config.videoTuning)
+    }
+
+    /// An app taken off the allowed list stops being shared right away: its open portals close,
+    /// which also ends input to its windows, since input only goes to windows with a portal.
+    private func closeUnsharedPortals() {
+        let unshared = portals.values.filter { !config.allowedApps.contains($0.info.bundleID) }.map(\.windowID)
+        guard !unshared.isEmpty else { return }
+        Task { for id in unshared { await close(id) } }
     }
 
     private func close(_ windowID: CGWindowID) async {

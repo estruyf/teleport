@@ -51,10 +51,16 @@ public struct OpenResponse: Codable {
     public var window: WindowInfo
     /// Video pixels per window point (2 on a Retina display). Nil from hosts before 0.3.
     public var scale: Double?
-    public init(trackName: String, window: WindowInfo, scale: Double? = nil) {
+    /// The biggest the window can get on the host, in points: its display minus the menu bar and
+    /// Dock. A portal asking for more gets this, so the viewer stops there. Nil from hosts before 0.3.1.
+    public var maxWidth: Double?
+    public var maxHeight: Double?
+    public init(trackName: String, window: WindowInfo, scale: Double? = nil, maxWidth: Double? = nil, maxHeight: Double? = nil) {
         self.trackName = trackName
         self.window = window
         self.scale = scale
+        self.maxWidth = maxWidth
+        self.maxHeight = maxHeight
     }
 }
 

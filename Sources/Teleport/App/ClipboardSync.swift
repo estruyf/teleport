@@ -45,6 +45,7 @@ final class ClipboardSync {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         lastText = text
+        lastImage = nil
         lastCount = pasteboard.changeCount
     }
 
@@ -57,6 +58,7 @@ final class ClipboardSync {
         pasteboard.setData(png, forType: .png)
         if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { pasteboard.setData(tiff, forType: .tiff) }
         lastImage = digest
+        lastText = nil
         lastCount = pasteboard.changeCount
     }
 
@@ -68,11 +70,14 @@ final class ClipboardSync {
         if let text = pasteboard.string(forType: .string) {
             guard text != lastText, text.utf8.count <= Self.maxBytes else { return }
             lastText = text
+            // The clipboard holds only one thing: copying a picture after this text has to send again.
+            lastImage = nil
             onChange?(.text(text))
         } else if let png = Self.image(on: pasteboard), png.count <= Self.maxImageBytes {
             let digest = SHA256.hash(data: png)
             guard digest != lastImage else { return }
             lastImage = digest
+            lastText = nil
             onChange?(.image(png))
         }
     }

@@ -276,31 +276,22 @@ private struct RemoteAppCard: View {
 
     var body: some View {
         Card(fillHeight: true) {
-            HStack(spacing: 12) {
-                AppIconView(image: icon, size: 40).shadow(color: .black.opacity(0.2), radius: 4, y: 2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(app.name).font(.headline)
-                    HStack(spacing: 6) {
-                        Circle().fill(app.running ? Theme.ok : Color.gray.opacity(0.5)).frame(width: 7, height: 7)
-                        Text(app.running ? (app.windows.isEmpty ? "Running, no windows" : "\(app.windows.count) window\(app.windows.count == 1 ? "" : "s")") : "Not running")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+            // One row when the name and the buttons fit side by side; otherwise the buttons go under
+            // the name, so a narrow card never squeezes the name into a column of letters.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    appIcon
+                    title.fixedSize()
+                    Spacer(minLength: 8)
+                    actions
                 }
-                Spacer()
-                Button(app.running ? "New Window" : "Launch") { launch(app.running) }
-                    .controlSize(.small)
-                    .fixedSize()
-                    .disabled(busy)
-                if app.running {
-                    Menu("Quit") {
-                        Button("Force Quit…") { confirmForceQuit = true }
-                    } primaryAction: {
-                        quit(false)
+                HStack(alignment: .top, spacing: 12) {
+                    appIcon
+                    VStack(alignment: .leading, spacing: 8) {
+                        title
+                        HStack(spacing: 8) { actions }
                     }
-                    .controlSize(.small)
-                    .fixedSize()
-                    .disabled(busy)
-                    .help("Quit \(app.name) on the host")
+                    Spacer(minLength: 0)
                 }
             }
             Divider()
@@ -327,6 +318,40 @@ private struct RemoteAppCard: View {
             Button("Force Quit", role: .destructive) { quit(true) }
         } message: {
             Text("Unsaved changes in \(app.name) are lost.")
+        }
+    }
+
+    private var appIcon: some View {
+        AppIconView(image: icon, size: 40).shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(app.name).font(.headline).lineLimit(1).truncationMode(.tail)
+            HStack(spacing: 6) {
+                Circle().fill(app.running ? Theme.ok : Color.gray.opacity(0.5)).frame(width: 7, height: 7)
+                Text(app.running ? (app.windows.isEmpty ? "Running, no windows" : "\(app.windows.count) window\(app.windows.count == 1 ? "" : "s")") : "Not running")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .help(app.name)
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button(app.running ? "New Window" : "Launch") { launch(app.running) }
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(busy)
+        if app.running {
+            Menu("Quit") {
+                Button("Force Quit…") { confirmForceQuit = true }
+            } primaryAction: {
+                quit(false)
+            }
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(busy)
+            .help("Quit \(app.name) on the host")
         }
     }
 }

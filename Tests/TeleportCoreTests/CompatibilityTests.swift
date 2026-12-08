@@ -18,6 +18,15 @@ import Testing
         #expect(try OpenResponse.fromJSON(OpenResponse(trackName: "win-7", window: response.window, scale: 2).jsonString()).scale == 2)
     }
 
+    @Test func openResponseFromAnOlderHostHasNoMaxSize() throws {
+        let json = #"{"trackName":"win-7","window":{"id":7,"app":"Code","bundleID":"com.microsoft.VSCode","title":"","width":800,"height":600},"scale":2}"#
+        let response = try OpenResponse.fromJSON(json)
+        #expect(response.maxWidth == nil && response.maxHeight == nil)
+        let now = OpenResponse(trackName: "win-7", window: response.window, scale: 2, maxWidth: 1920, maxHeight: 1170)
+        let decoded = try OpenResponse.fromJSON(now.jsonString())
+        #expect(decoded.maxWidth == 1920 && decoded.maxHeight == 1170)
+    }
+
     @Test func hostInfoFromAnOlderHostHasNoClock() throws {
         let json = #"{"name":"Office","publicKey":"ab","version":"0.2.0","port":7880}"#
         #expect(try JSONDecoder().decode(HostInfo.self, from: Data(json.utf8)).timeMs == nil)

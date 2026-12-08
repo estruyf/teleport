@@ -1,7 +1,7 @@
 import AppKit
 import TeleportCore
 
-// Usage: TeleportDockTile --bundle-id <id> --icon <png path> [--badge <text>]
+// Usage: TeleportDockTile --bundle-id <id> --icon <png path> [--badge <text>] [--quiet]
 // The viewer copies this binary under the remote app's name, so the Dock shows that name.
 
 @MainActor
@@ -9,11 +9,15 @@ final class TileDelegate: NSObject, NSApplicationDelegate {
     let bundleID: String
     let iconPath: String
     let badge: String?
+    /// Started for an unread count, not a portal: stay put until the user clicks the tile.
+    let quiet: Bool
+    private var launched = Date()
 
-    init(bundleID: String, iconPath: String, badge: String?) {
+    init(bundleID: String, iconPath: String, badge: String?, quiet: Bool) {
         self.bundleID = bundleID
         self.iconPath = iconPath
         self.badge = badge
+        self.quiet = quiet
     }
 
     func applicationDidFinishLaunching(_: Notification) {
@@ -36,8 +40,9 @@ final class TileDelegate: NSObject, NSApplicationDelegate {
         center.addObserver(forName: DockTileIPC.quitAll, object: nil, queue: .main) { _ in
             NSApp.terminate(nil)
         }
+        launched = Date()
         // The viewer launched us because a portal opened; hand focus straight back to it.
-        notifyViewer()
+        if !quiet { notifyViewer() }
     }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
@@ -46,6 +51,8 @@ final class TileDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_: Notification) {
+        // A quiet tile that comes forward as it launches wasn't clicked; a click comes later.
+        if quiet, Date().timeIntervalSince(launched) < 1 { return }
         notifyViewer()
     }
 
@@ -71,7 +78,8 @@ guard let bundleID = value(for: "--bundle-id"), let iconPath = value(for: "--ico
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
-    let delegate = TileDelegate(bundleID: bundleID, iconPath: iconPath, badge: value(for: "--badge"))
+    let delegate = TileDelegate(bundleID: bundleID, iconPath: iconPath, badge: value(for: "--badge"),
+                                quiet: args.contains("--quiet"))
     app.delegate = delegate
     app.setActivationPolicy(.regular)
     app.run()

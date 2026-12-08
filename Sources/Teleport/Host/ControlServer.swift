@@ -92,7 +92,10 @@ final class ControlServer: @unchecked Sendable {
         for line in lines.dropFirst() {
             let pair = line.split(separator: ":", maxSplits: 1)
             if pair.count == 2, pair[0].trimmingCharacters(in: .whitespaces).lowercased() == "content-length" {
-                contentLength = Int(pair[1].trimmingCharacters(in: .whitespaces)) ?? 0
+                // Anyone on the network reaches this before any auth: a negative length would make
+                // the body range below invert and trap, so such a request never completes.
+                guard let length = Int(pair[1].trimmingCharacters(in: .whitespaces)), length >= 0 else { return nil }
+                contentLength = length
             }
         }
         let bodyStart = headerEnd.upperBound

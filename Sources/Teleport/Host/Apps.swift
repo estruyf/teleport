@@ -37,7 +37,12 @@ enum AppCatalog {
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        let app = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        let bundleID = request.bundleID
+        let app = try await firstAnswer("NSWorkspace", "opening \(bundleID)") { done in
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { app, error in
+                done(app.map(Result.success) ?? .failure(error ?? HostError("\(bundleID) did not open")))
+            }
+        }
 
         if wasRunning, request.newWindow {
             // ⌘N is the one convention every app on the allow-list follows.

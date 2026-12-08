@@ -77,6 +77,8 @@ final class ViewerController: NSObject, ObservableObject {
     private var hostAudio: RemoteAudioTrack?
     private var microphonePublication: LocalTrackPublication?
     private var microphoneQueue: Task<Void, Never>?
+    /// When the user last closed a portal of each app; see `dockTiles.onActivate`.
+    private var portalClosedAt: [String: Date] = [:]
     /// The `video` settings that apply to a viewer: stats and the measurement probe.
     var videoTuning = VideoTuning(VideoConfig())
 
@@ -103,7 +105,11 @@ final class ViewerController: NSObject, ObservableObject {
         room.add(delegate: self)
         clipboard.onChange = { [weak self] content in self?.sendClipboard(content) }
         dockTiles.onActivate = { [weak self] bundleID in
-            self?.focusApp(bundleID)
+            guard let self else { return }
+            // Closing an app's last portal makes macOS activate the next app, often that app's own
+            // Dock tile, which then asks for the app. That isn't a click: the portal would pop back.
+            if let closed = self.portalClosedAt[bundleID], Date().timeIntervalSince(closed) < 1.5 { return }
+            self.focusApp(bundleID)
         }
         probeTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -159,6 +165,8 @@ final class ViewerController: NSObject, ObservableObject {
         if case .connecting = state, reconnectTask == nil { return }
         if connected { await disconnect() }
         reconnectTask?.cancel()
+        // Cleared too, or `reconnecting` stays true once this connection is up.
+        reconnectTask = nil
         userDisconnecting = false
         state = .connecting(host.name)
         notice = nil
@@ -315,7 +323,9 @@ final class ViewerController: NSObject, ObservableObject {
             let response = try RPCReply.decode(OpenResponse.self, from: reply)
             // Disconnected while the host was opening it.
             guard connected else { return }
-            let portal = PortalWindowController(info: response.window, scale: response.scale, hostName: current?.name ?? "", viewer: self)
+            let maxSize = response.maxWidth.flatMap { width in response.maxHeight.map { CGSize(width: width, height: $0) } }
+            let portal = PortalWindowController(info: response.window, scale: response.scale, maxSize: maxSize,
+                                                hostName: current?.name ?? "", viewer: self)
             portals[window.id] = portal
             if let track = pendingTracks.removeValue(forKey: response.trackName) {
                 portal.attach(track: track)
@@ -488,7 +498,7 @@ final class ViewerController: NSObject, ObservableObject {
             guard !dockTiles.hasTile(bundleID: bundleID), let app = apps.first(where: { $0.bundleID == bundleID }) else { continue }
             Task {
                 guard let icon = await loadIcon(for: bundleID), connected, badges[bundleID] != nil else { return }
-                dockTiles.ensureTile(bundleID: bundleID, appName: app.name, icon: icon)
+                dockTiles.ensureTile(bundleID: bundleID, appName: app.name, icon: icon, forPortal: false)
             }
         }
         for app in apps where badges[app.bundleID] == nil {
@@ -531,7 +541,7 @@ final class ViewerController: NSObject, ObservableObject {
             guard wanted != live else { return }
             do {
                 if wanted {
-                    self.microphonePublication = try await self.room.localParticipant.setMicrophone(
+                    self.microphonePublication = try await self.room.localParticipant.setMicrophoneTrack(
                         enabled: true, publishOptions: AudioPublishOptions(name: TrackName.microphone)
                     )
                     Log.info("sound: microphone on; an app on the host is listening")
@@ -585,6 +595,7 @@ final class ViewerController: NSObject, ObservableObject {
         guard let portal = portals.removeValue(forKey: windowID) else { return }
         fireAndForget(RPCMethod.close, CloseRequest(windowID: windowID))
         let bundleID = portal.info.bundleID
+        portalClosedAt[bundleID] = Date()
         if !portals.values.contains(where: { $0.info.bundleID == bundleID }), badges[bundleID] == nil {
             dockTiles.removeTile(bundleID: bundleID)
         }
