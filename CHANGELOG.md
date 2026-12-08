@@ -4,6 +4,22 @@ All notable changes to Teleport. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-08
+
+Fixes 0.3.1's crash when sound starts or stops, and makes typing, clicking and reconnecting more reliable.
+
+### Fixed
+
+- **Crash when sound started or stopped, again.** 0.3.1's fix still went through the same crashing code path, so the host and the viewer's microphone could still crash when a viewer connected or left. It now doesn't, and a build check keeps it that way.
+- **Crash when the host quit.** The host could crash on its way out, such as when quitting to install an update, if the shared apps' sound was playing. Their sound now stops before the connection closes.
+- **Clicks landed off target** in a window partly off the host's display. Clicks and dropped files now map onto the part of the window you see.
+- **Typing went to the wrong window.** After ⌘N or clicking a notification, another window of the same app was in front on the host, and keys typed into the first window's portal went there. The host now checks which window has focus before each key or click.
+- **A removed Mac could come back.** A viewer removed from the host's paired list could rejoin for up to an hour with the access it already had. The host now turns away any viewer that isn't paired, and ignores its input and requests.
+- **Cancelling a connection didn't cancel it.** A connection you cancelled, or left for another Mac, could still finish later and take over. It could connect after all, or mark the Mac you moved to as failed, so its windows stopped taking input.
+- **Windows kept streaming with no one watching.** A window still opening when the viewer left, or when hosting stopped, kept capturing on the host.
+- **Blank windows after a quick reconnect.** Reconnecting right after a drop could bring back windows that were closing on the host.
+- **Turning clipboard sharing on** while connected now works both ways right away, instead of only after reconnecting.
+
 ## [0.3.1] - 2026-12-08
 
 Crash fixes for sound and notifications, and closed windows stay closed.
@@ -82,7 +98,8 @@ The first release: use the apps on another Mac as if they were right here.
 - The signalling connection isn't encrypted on a plain LAN yet; over Tailscale the whole path is. See [security](https://github.com/estruyf/teleport/blob/main/docs/security.md).
 - No audio from remote apps yet.
 
-[Unreleased]: https://github.com/estruyf/teleport/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/estruyf/teleport/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/estruyf/teleport/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/estruyf/teleport/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/estruyf/teleport/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/estruyf/teleport/compare/v0.1.0...v0.2.0
