@@ -227,6 +227,9 @@ final class PortalView: NSView {
         // The remote border: drawn by this view, so the video sits inside it.
         layer?.borderColor = PortalWindowController.remoteColor.cgColor
         layer?.borderWidth = 3
+        // Present decoded frames directly via AVSampleBufferDisplayLayer. On high-resolution
+        // streams the default Metal view can present fewer frames than the viewer decodes.
+        videoView.renderMode = .sampleBuffer
         videoView.layoutMode = .fit
         registerForDraggedTypes([.fileURL])
         videoView.translatesAutoresizingMaskIntoConstraints = false
